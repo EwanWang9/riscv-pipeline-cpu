@@ -32,9 +32,10 @@ docs/    接口约定与协作文档
 ## 待全组确认
 
 - [ ] 各流水线寄存器的字段与归属（每级包含 `valid` 位）
-- [ ] 内存地图：IMEM / DMEM / MMIO 的起始地址与大小（与 `sw/` 的链接脚本一致）
+- [x] 内存地图：见 [docs/memory_map.md](docs/memory_map.md)
 - [ ] 气泡与冲刷使用 NOP（`32'h00000013`）或 `valid=0`
-- [ ] `ecall` / `ebreak` / `fence` 的处理方式
+- [x] 程序结束方式：写 `EXIT` 寄存器（见内存地图第 4 节）
+- [ ] `ecall` / `ebreak` / `fence` 的其余处理方式
 
 ## 协作流程
 
