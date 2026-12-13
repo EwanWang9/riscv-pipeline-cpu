@@ -60,8 +60,15 @@ module mem_stage #(
     wire sel_dmem = (addr[31:16] == 16'h0001) && ((addr[15:0] >> (DMEM_AW + 2)) == 0);
     wire sel_mmio = (addr[31:5]  == 27'h400_0000);    // 0x8000_0000 ~ 0x8000_001F
 
-    wire do_store = valid_mem && mem_write_mem;
-    wire do_load  = valid_mem && mem_read_mem;
+    // DMEM 要求自然对齐，MMIO 仅接受对齐的整字访问。
+    wire aligned = (load_type_mem == B) ||
+                   ((load_type_mem == H) && !addr[0]) ||
+                   ((load_type_mem == W) && (addr[1:0] == 2'b00));
+    wire dmem_access = sel_dmem && aligned;
+    wire mmio_access = sel_mmio && aligned && (load_type_mem == W);
+
+    wire do_store = !rst && valid_mem && mem_write_mem;
+    wire do_load  = !rst && valid_mem && mem_read_mem;
 
     // ---------------- Store：字节写使能和数据通道 ----------------
     reg [3:0]  byte_we;
@@ -74,7 +81,7 @@ module mem_stage #(
                 store_data = {4{rs2_data_mem[7:0]}};
             end
             H: begin
-                byte_we    = addr[1] ? 4'b1100 : 4'b0011;   // 假设 addr[0] = 0（自然对齐）
+                byte_we    = addr[1] ? 4'b1100 : 4'b0011;
                 store_data = {2{rs2_data_mem[15:0]}};
             end
             default: begin                                   // W
@@ -90,7 +97,7 @@ module mem_stage #(
     dmem #(.DEPTH_WORDS(DMEM_DEPTH), .INIT_FILE(DMEM_INIT_FILE)) u_dmem (
         .clk   (clk),
         .addr  (addr),
-        .we    ((do_store && sel_dmem) ? byte_we : 4'b0000),
+        .we    ((do_store && dmem_access) ? byte_we : 4'b0000),
         .wdata (store_data),
         .rdata (dmem_rdata)
     );
@@ -102,7 +109,7 @@ module mem_stage #(
         .clk        (clk),
         .rst        (rst),
         .index      (addr[4:2]),
-        .write_en   (do_store && sel_mmio),
+        .write_en   (do_store && mmio_access),
         .wdata      (rs2_data_mem),               // MMIO 只支持整字访问
         .rdata      (mmio_rdata),
         .sw         (sw),
@@ -115,8 +122,8 @@ module mem_stage #(
 
     // ---------------- MEM/WB 寄存器 ----------------
     wire [1:0] rsel_mem = !do_load ? RSEL_NONE :
-                          sel_dmem ? RSEL_DMEM :
-                          sel_mmio ? RSEL_MMIO : RSEL_NONE;
+                          dmem_access ? RSEL_DMEM :
+                          mmio_access ? RSEL_MMIO : RSEL_NONE;
     wire [1:0] rsel_wb;
 
     mem_wb_reg u_mem_wb (
@@ -146,15 +153,12 @@ module mem_stage #(
     assign mem_word_wb = (rsel_wb == RSEL_DMEM) ? dmem_rdata :
                          (rsel_wb == RSEL_MMIO) ? mmio_rdata : 32'b0;
 
-    // ---------------- 仿真检查：访问未映射地址 ----------------
+    // ---------------- 仿真检查：无效访存 ----------------
 `ifndef SYNTHESIS
     always @(posedge clk) begin
-        if (!rst && do_store && !sel_dmem && !sel_mmio)
-            $display("[mem_stage] 警告 @%0t: PC=%h 写未映射地址 %h（已忽略）",
-                     $time, pc_plus4_mem - 32'd4, addr);
-        if (!rst && do_load && !sel_dmem && !sel_mmio)
-            $display("[mem_stage] 警告 @%0t: PC=%h 读未映射地址 %h（返回 0）",
-                     $time, pc_plus4_mem - 32'd4, addr);
+        if ((do_store || do_load) && !dmem_access && !mmio_access)
+            $display("[mem_stage] 警告 @%0t: PC=%h 无效%s访问 addr=%h type=%b",
+                     $time, pc_plus4_mem - 32'd4, do_store ? "写" : "读", addr, load_type_mem);
     end
 `endif
 
