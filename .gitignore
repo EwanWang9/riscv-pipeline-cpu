@@ -33,3 +33,6 @@ sw/build/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Vivado 构建输出（scripts/vivado_build.tcl）
+build/
