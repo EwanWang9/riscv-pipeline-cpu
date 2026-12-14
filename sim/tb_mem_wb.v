@@ -32,7 +32,7 @@ module tb_mem_wb;
     wire [1:0]  wb_sel_wb, load_type_wb;
     wire [15:0] led, seg_value;
 
-    mem_stage #(.DMEM_INIT_FILE("sim/dmem_test.mem")) u_mem (
+    mem_stage #(.DMEM_INIT_FILE("")) u_mem (
         .clk(clk), .rst(rst),
         .valid_mem(valid_mem), .alu_result_mem(alu_result_mem), .rs2_data_mem(rs2_data_mem),
         .rd_mem(rd_mem), .pc_plus4_mem(pc_plus4_mem),
@@ -96,6 +96,18 @@ module tb_mem_wb;
     endtask
 
     reg [31:0] c1, c2;
+
+    integer fixture;
+    initial begin
+        // 命令行从仓库根目录运行，Vivado 将初始化文件导出到仿真目录。
+        fixture = $fopen("sim/dmem_test.mem", "r");
+        if (fixture != 0) begin
+            $fclose(fixture);
+            $readmemh("sim/dmem_test.mem", u_mem.u_dmem.mem);
+        end else begin
+            $readmemh("dmem_test.mem", u_mem.u_dmem.mem);
+        end
+    end
 
     initial begin
         repeat (3) @(negedge clk);
@@ -168,6 +180,47 @@ module tb_mem_wb;
         if (seg_value !== 16'h0000) begin
             $display("错误: EXIT 后数码管应显示退出码，实际 %h", seg_value); errors = errors + 1;
         end
+
+        // 11. 访问宽度或地址对齐不合法时，不得改写 DMEM 或 MMIO。
+        STORE(W, 32'h0001_0011, 32'h0BAD_0BAD);
+        STORE(H, 32'h0001_0013, 32'h0000_4444);
+        LOAD(W, 0, 5'd18, 32'h0001_0010);
+        expect_wb(1, 18, 32'h8001_AB44, "misaligned stores");
+        LOAD(W, 0, 5'd19, 32'h0001_0011);
+        expect_wb(1, 19, 32'd0, "misaligned lw");
+        LOAD(H, 0, 5'd20, 32'h0001_0013);
+        expect_wb(1, 20, 32'd0, "misaligned lh");
+
+        STORE(B, 32'h8000_0000, 32'h0000_0022);
+        STORE(H, 32'h8000_0000, 32'h0000_3344);
+        STORE(W, 32'h8000_0001, 32'h0000_5566);
+        if (led !== 16'hBEEF) begin
+            $display("错误: 无效 MMIO 写改变了 LED，当前值 %h", led);
+            errors = errors + 1;
+        end
+        LOAD(B, 1, 5'd21, 32'h8000_0004);
+        expect_wb(1, 21, 32'd0, "MMIO byte read");
+        LOAD(H, 1, 5'd21, 32'h8000_0004);
+        expect_wb(1, 21, 32'd0, "MMIO halfword read");
+        LOAD(W, 0, 5'd21, 32'h8000_0005);
+        expect_wb(1, 21, 32'd0, "MMIO misaligned lw");
+
+        // 12. 复位沿屏蔽仍留在 MEM 的写请求。
+        @(negedge clk);
+        rst = 1;
+        valid_mem = 1;
+        mem_read_mem = 0;
+        mem_write_mem = 1;
+        load_type_mem = W;
+        alu_result_mem = 32'h0001_0010;
+        rs2_data_mem = 32'h0BAD_0BAD;
+        @(posedge clk); #1;
+        expect_wb(0, 0, 0, "reset clears WB");
+        @(negedge clk);
+        rst = 0;
+        valid_mem = 0;
+        LOAD(W, 0, 5'd22, 32'h0001_0010);
+        expect_wb(1, 22, 32'h8001_AB44, "reset blocks store");
 
         $display("共 %0d 项写回检查", n_checks);
         if (errors == 0) $display("PASS：MEM + WB 全部检查通过");
