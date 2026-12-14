@@ -19,7 +19,7 @@ module tb_if_stage;
     wire [31:0] pc_id, pc_plus4_id, instr_id;
     wire        valid_id;
 
-    if_stage #(.IMEM_DEPTH(64), .IMEM_INIT_FILE("sim/if_test.mem")) dut (
+    if_stage #(.IMEM_DEPTH(64), .IMEM_INIT_FILE("")) dut (
         .clk(clk), .rst(rst), .stall(stall),
         .redirect(redirect), .redirect_target(redirect_target),
         .pc_id(pc_id), .pc_plus4_id(pc_plus4_id),
@@ -27,6 +27,18 @@ module tb_if_stage;
     );
 
     always #5 clk = ~clk;
+
+    integer fixture;
+    initial begin
+        // 命令行从仓库根目录运行，Vivado 将初始化文件导出到仿真目录。
+        fixture = $fopen("sim/if_test.mem", "r");
+        if (fixture != 0) begin
+            $fclose(fixture);
+            $readmemh("sim/if_test.mem", dut.u_imem.mem);
+        end else begin
+            $readmemh("if_test.mem", dut.u_imem.mem);
+        end
+    end
 
     integer errors = 0;
     integer n_seen = 0;
