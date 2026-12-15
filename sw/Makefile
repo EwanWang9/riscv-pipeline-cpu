@@ -1,6 +1,6 @@
 # 在 sw/ 中运行 make；也可以在仓库根目录运行 make -C sw。
 # 编译器前缀含 riscv64 也可以生成 RV32I，实际目标由 ARCH_FLAGS 指定。
-APP         ?= test
+APP         ?= signed16_v3
 CROSS       ?= riscv64-unknown-elf-
 PYTHON      ?= python3
 SRCS        ?= $(APP).c
@@ -37,8 +37,8 @@ LDLIBS      ?= -lgcc
 all: $(BUILD_DIR)/imem.mem $(BUILD_DIR)/dmem.mem $(BUILD_DIR)/program.dis
 
 help:
-	@printf '%s\n' 'make                    Build test.c into build/test/' \
-	  'make APP=demo           Build demo.c into build/demo/' \
+	@printf '%s\n' 'make                    Build signed16_v3.c into build/signed16_v3/' \
+	  'make APP=stress         Build stress.c into build/stress/' \
 	  'make APP=demo SRCS="demo.c helper.c"' \
 	  'make CROSS=riscv32-unknown-elf-' \
 	  'make OPT=-O0            Rebuild using a different optimization level' \
