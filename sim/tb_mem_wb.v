@@ -1,11 +1,3 @@
-// MEM + WB 测试
-//
-// testbench 扮演 EX/MEM 寄存器：每拍送入一条访存指令，下一拍在 WB 输出端检查结果。
-// sim/dmem_test.mem 中 0x0001_0000 = DEADBEEF，0x0001_0004 = CAFEF00D。
-//
-// 运行（在仓库根目录）：
-//   iverilog -g2012 -o sim/tb_mem_wb.vvp sim/tb_mem_wb.v rtl/mem/*.v rtl/wb/*.v
-//   vvp sim/tb_mem_wb.vvp
 `timescale 1ns/1ps
 
 module tb_mem_wb;
@@ -97,19 +89,9 @@ module tb_mem_wb;
 
     reg [31:0] c1, c2;
 
-    integer fixture;
     initial begin
-        // 命令行从仓库根目录运行，Vivado 将初始化文件导出到仿真目录。
-        fixture = $fopen("sim/dmem_test.mem", "r");
-        if (fixture != 0) begin
-            $fclose(fixture);
-            $readmemh("sim/dmem_test.mem", u_mem.u_dmem.mem);
-        end else begin
-            $readmemh("dmem_test.mem", u_mem.u_dmem.mem);
-        end
-    end
-
-    initial begin
+        u_mem.u_dmem.mem[0] = 32'hDEAD_BEEF;
+        u_mem.u_dmem.mem[1] = 32'hCAFE_F00D;
         repeat (3) @(negedge clk);
         rst = 0;
 
@@ -137,6 +119,16 @@ module tb_mem_wb;
         LOAD(H, 0, 5'd9, 32'h0001_0012);  expect_wb(1, 9, 32'hFFFF_8001, "lh sign-ext");
         LOAD(H, 1, 5'd9, 32'h0001_0012);  expect_wb(1, 9, 32'h0000_8001, "lhu zero-ext");
         LOAD(H, 0, 5'd9, 32'h0001_0010);  expect_wb(1, 9, 32'hFFFF_AB44, "lh lower half");
+
+        // 写最低和最高字节，检查相邻字节不受影响
+        STORE(W, 32'h0001_3FFC, 32'h1122_3344);
+        STORE(B, 32'h0001_3FFC, 32'h80);
+        STORE(B, 32'h0001_3FFF, 32'hFF);
+        LOAD(W, 0, 5'd23, 32'h0001_3FFC);
+        expect_wb(1, 23, 32'hFF22_3380, "last DMEM word");
+        STORE(H, 32'h0001_3FFC, 32'h7FFF);
+        LOAD(W, 0, 5'd23, 32'h0001_3FFC);
+        expect_wb(1, 23, 32'hFF22_7FFF, "lower half store");
 
         // 6. 被冲刷的 store（valid=0）不能写入；被冲刷的 load 不写寄存器
         issue(0, 0, 1, W, 0, WB_ALU, 0, 5'd0, 32'h0001_0010, 32'h0BAD_0BAD);
@@ -222,9 +214,8 @@ module tb_mem_wb;
         LOAD(W, 0, 5'd22, 32'h0001_0010);
         expect_wb(1, 22, 32'h8001_AB44, "reset blocks store");
 
-        $display("共 %0d 项写回检查", n_checks);
-        if (errors == 0) $display("PASS：MEM + WB 全部检查通过");
-        else             $display("FAIL：共 %0d 处错误", errors);
+        if (errors == 0) $display("PASS tb_mem_wb (%0d WB checks)", n_checks);
+        else             $display("FAIL tb_mem_wb: %0d errors", errors);
         $finish;
     end
 

@@ -49,6 +49,14 @@ module seg7_driver #(
         endcase
     endfunction
 
+    // 只在运行期间解释约定的显示码。EXIT 保持原十六进制显示。
+    // F + 3 位十进制数：首位熄灭。E + 3 位十进制数：首位只亮 g 段。
+    // EEEE 是错误提示。其他值中的 E、F 仍按原 hex7 表显示。
+    wire signed_number = (dp_on == 4'b0000) &&
+                         (value[11:8] <= 4'd9) && (value[7:4] <= 4'd9) &&
+                         (value[3:0] <= 4'd9);
+    wire error_mark = (dp_on == 4'b0000) && (value == 16'hEEEE);
+
     // 输出打一拍，避免段线上出现组合毛刺
     always @(posedge clk) begin
         if (rst) begin
@@ -56,7 +64,14 @@ module seg7_driver #(
             dp  <= 1'b1;
             an  <= 4'hF;
         end else begin
-            seg <= ~hex7(nibble);
+            if (error_mark)
+                seg <= 7'b0111111;
+            else if (signed_number && digit == 2'd3 && nibble == 4'hE)
+                seg <= 7'b0111111;  // 低有效，只亮中央横线 g
+            else if (signed_number && digit == 2'd3 && nibble == 4'hF)
+                seg <= 7'b1111111;  // 低有效，所有段熄灭
+            else
+                seg <= ~hex7(nibble);
             dp  <= ~dp_on[digit];
             an  <= ~(4'b0001 << digit);
         end

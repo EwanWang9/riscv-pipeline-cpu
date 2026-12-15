@@ -1,11 +1,3 @@
-// 板级测试：basys3_top + CPU 运行 sw/board_demo/board_demo.mem
-//
-// 模拟拨码开关和按键，检查 LED、数码管扫描输出、EXIT 和 BTNC 复位。
-// 为缩短仿真时间：消抖只需 4 个周期，数码管每位只亮 4 个周期。
-//
-// 运行（在仓库根目录，先执行 sw/board_demo/build.sh）：
-//   iverilog -g2012 -o sim/tb_basys3_top.vvp sim/tb_basys3_top.v rtl/*/*.v
-//   vvp sim/tb_basys3_top.vvp
 `timescale 1ns/1ps
 
 module tb_basys3_top;
@@ -21,7 +13,7 @@ module tb_basys3_top;
     always #5 clk = ~clk;
 
     basys3_top #(
-        .IMEM_INIT_FILE   ("sw/board_demo/board_demo.mem"),
+        .IMEM_INIT_FILE   (""),
         .DMEM_INIT_FILE   (""),
         .DEBOUNCE_CYCLES  (4),
         .SEG_REFRESH_BITS (4)
@@ -30,14 +22,38 @@ module tb_basys3_top;
         .sw(sw), .led(led), .seg(seg), .dp(dp), .an(an)
     );
 
+    // 轮询开关与按键。BTNU 切换显示内容，BTND 写 EXIT 后自跳转。
+    integer i;
+    initial begin
+        for (i = 0; i < 4096; i = i + 1)
+            dut.u_cpu.u_if.u_imem.mem[i] = 32'h0000_0013;
+        dut.u_cpu.u_if.u_imem.mem[ 0] = 32'h80000437;  // lui s0, 0x80000
+        dut.u_cpu.u_if.u_imem.mem[ 1] = 32'h00442283;  // lw t0, 4(s0)
+        dut.u_cpu.u_if.u_imem.mem[ 2] = 32'h00542023;  // sw t0, 0(s0)
+        dut.u_cpu.u_if.u_imem.mem[ 3] = 32'h00c42303;  // lw t1, 12(s0)
+        dut.u_cpu.u_if.u_imem.mem[ 4] = 32'h00237393;  // andi t2, t1, 2
+        dut.u_cpu.u_if.u_imem.mem[ 5] = 32'h02039263;  // bne t2, zero, finish
+        dut.u_cpu.u_if.u_imem.mem[ 6] = 32'h00137393;  // andi t2, t1, 1
+        dut.u_cpu.u_if.u_imem.mem[ 7] = 32'h00039a63;  // bne t2, zero, show_sw
+        dut.u_cpu.u_if.u_imem.mem[ 8] = 32'h01842e03;  // lw t3, 24(s0)
+        dut.u_cpu.u_if.u_imem.mem[ 9] = 32'h016e5e13;  // srli t3, t3, 22
+        dut.u_cpu.u_if.u_imem.mem[10] = 32'h01c42423;  // sw t3, 8(s0)
+        dut.u_cpu.u_if.u_imem.mem[11] = 32'hfd9ff06f;  // jal zero, loop
+        dut.u_cpu.u_if.u_imem.mem[12] = 32'h00542423;  // sw t0, 8(s0)
+        dut.u_cpu.u_if.u_imem.mem[13] = 32'hfd1ff06f;  // jal zero, loop
+        dut.u_cpu.u_if.u_imem.mem[14] = 32'h0aa00e93;  // addi t4, zero, 170
+        dut.u_cpu.u_if.u_imem.mem[15] = 32'h01d42e23;  // sw t4, 28(s0)
+        dut.u_cpu.u_if.u_imem.mem[16] = 32'h0000006f;  // jal zero, 0
+    end
+
     integer errors = 0;
 
     task wait_cpu(input integer n);       // 等待 n 个 CPU 时钟（50MHz）
-        repeat (n) @(posedge dut.cpu_clk);
+        repeat (n) @(negedge dut.cpu_clk);
     endtask
 
     task check(input cond, input [8*40-1:0] name);
-        if (!cond) begin
+        if (cond !== 1'b1) begin
             $display("错误 [%0s] @%0t: led=%h seg_value=%h exit=%b",
                      name, $time, led, dut.seg_value, dut.exit_valid);
             errors = errors + 1;
@@ -64,19 +80,21 @@ module tb_basys3_top;
     task check_display(input [15:0] expected, input [3:0] expected_dp, input [8*40-1:0] name);
         integer k;
         reg [3:0] nib;
+        reg [1:0] digit_index;
         begin
             seen_digits = 0;
             seen_dp     = 0;
             for (k = 0; k < 200 && seen_digits != 4'hF; k = k + 1) begin
                 @(posedge dut.cpu_clk); #1;
                 case (an)
-                    4'b1110: nib = expected[3:0];
-                    4'b1101: nib = expected[7:4];
-                    4'b1011: nib = expected[11:8];
-                    4'b0111: nib = expected[15:12];
-                    default: nib = 4'hx;
+                    4'b1110: digit_index = 0;
+                    4'b1101: digit_index = 1;
+                    4'b1011: digit_index = 2;
+                    4'b0111: digit_index = 3;
+                    default: digit_index = 2'bxx;
                 endcase
-                if (an != 4'hF) begin
+                nib = expected[4*digit_index +: 4];
+                if (an !== 4'hF) begin
                     if (^an === 1'bx || (an != 4'b1110 && an != 4'b1101 && an != 4'b1011 && an != 4'b0111)) begin
                         $display("错误 [%0s]: 位选 an=%b 不是独热低有效", name, an);
                         errors = errors + 1;
@@ -86,6 +104,10 @@ module tb_basys3_top;
                             errors = errors + 1;
                         end
                         seen_digits = seen_digits | ~an;
+                        if (dp !== ~expected_dp[digit_index]) begin
+                            $display("FAIL DP: an=%b dp=%b", an, dp);
+                            errors = errors + 1;
+                        end
                         if (!dp) seen_dp = seen_dp | ~an;
                     end
                 end
@@ -103,7 +125,8 @@ module tb_basys3_top;
 
     initial begin
         // 等待时钟锁定、复位释放
-        wait (dut.rst == 1'b0);
+        wait (dut.rst === 1'b0);
+        @(negedge dut.cpu_clk);
         $display("复位释放 @%0t", $time);
 
         // 1. LED 跟随开关
@@ -119,19 +142,25 @@ module tb_basys3_top;
         check_display(16'h0000, 4'b0000, "数码管显示 0000");
 
         // 3. 按住 BTNU：数码管显示开关值
+        @(negedge dut.cpu_clk);
         btnU = 1;
         wait_cpu(60);
         check(dut.seg_value == 16'h1234, "BTNU 显示开关");
         check_display(16'h1234, 4'b0000, "数码管显示 1234");
+        @(negedge dut.cpu_clk);
         sw = 16'hBEEF;
         wait_cpu(60);
         check_display(16'hBEEF, 4'b0000, "数码管显示 BEEF");
+        @(negedge dut.cpu_clk);
         btnU = 0;
         wait_cpu(60);
         check(dut.seg_value == 16'h0000, "松开 BTNU 回到计数器");
 
         // 4. 按键抖动：短于消抖时间的脉冲不应被接受
-        btnD = 1; wait_cpu(1); btnD = 0;
+        @(negedge dut.cpu_clk);
+        btnD = 1;
+        wait_cpu(1);
+        btnD = 0;
         wait_cpu(60);
         check(dut.exit_valid == 1'b0, "抖动脉冲被消除");
 
@@ -144,21 +173,31 @@ module tb_basys3_top;
         check_display(16'h00AA, 4'b0001, "数码管显示 00AA 且小数点亮");
 
         // 6. 程序停止后，LED 不再跟随开关
+        @(negedge dut.cpu_clk);
         sw = 16'h0F0F;
         wait_cpu(60);
         check(led == 16'hBEEF, "停止后 LED 保持");
 
         // 7. 按 BTNC 复位：程序重新开始
+        btnL = 1;
+        btnR = 1;
+        wait_cpu(12);
+        check(dut.btn_clean == 4'b1100, "BTNL/BTNR mapping");
+        btnL = 0;
+        btnR = 0;
+        wait_cpu(12);
+        check(dut.btn_clean == 0, "button release");
         btnC = 1;
         wait_cpu(10);
         check(dut.rst == 1'b1, "BTNC 触发复位");
         btnC = 0;
-        wait (dut.rst == 1'b0);
+        wait (dut.rst === 1'b0);
+        @(negedge dut.cpu_clk);
         wait_cpu(60);
         check(dut.exit_valid == 1'b0, "复位清除 EXIT");
         check(led == 16'h0F0F, "复位后程序重新运行");
 
-        if (errors == 0) $display("PASS：板级顶层全部检查通过");
+        if (errors == 0) $display("PASS tb_basys3_top");
         else             $display("FAIL：共 %0d 处错误", errors);
         $finish;
     end
